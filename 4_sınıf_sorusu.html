@@ -1,0 +1,291 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>UMUT-X Kargo Yükleme Simülatörü</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/matter-js/0.19.0/matter.min.js"></script>
+    <style>
+        /* CSS Kodları: Düzen ve Görünüm */
+        body {
+            margin: 0;
+            padding: 20px;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background-color: #f0f2f5;
+            color: #333;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+        }
+
+        h1 {
+            color: #0056b3;
+            margin-bottom: 20px;
+        }
+
+        #controls {
+            background-color: #fff;
+            padding: 20px;
+            border-radius: 8px;
+            box-shadow: 0 4px 6px rgba(0,0,0,0.1);
+            margin-bottom: 20px;
+            display: flex;
+            flex-wrap: wrap;
+            gap: 15px;
+            justify-content: center;
+            width: 100%;
+            max-width: 800px;
+        }
+
+        .control-group {
+            display: flex;
+            flex-direction: column;
+            align-items: flex-start;
+        }
+
+        label {
+            font-weight: bold;
+            margin-bottom: 5px;
+            font-size: 14px;
+        }
+
+        input[type="number"] {
+            padding: 8px;
+            border: 1px solid #ccc;
+            border-radius: 4px;
+            width: 150px;
+        }
+
+        button {
+            padding: 10px 20px;
+            background-color: #007bff;
+            color: #fff;
+            border: none;
+            border-radius: 4px;
+            cursor: pointer;
+            font-size: 16px;
+            font-weight: bold;
+            transition: background-color 0.3s;
+        }
+
+        button:hover {
+            background-color: #0056b3;
+        }
+
+        #sim-container {
+            width: 100%;
+            max-width: 800px;
+            height: 500px;
+            background-color: #fff;
+            border-radius: 8px;
+            box-shadow: 0 4px 6px rgba(0,0,0,0.1);
+            position: relative;
+            overflow: hidden;
+        }
+
+        #counters {
+            position: absolute;
+            top: 10px;
+            left: 10px;
+            background-color: rgba(255, 255, 255, 0.8);
+            padding: 10px;
+            border-radius: 4px;
+            border: 1px solid #ccc;
+            font-size: 14px;
+            z-index: 10;
+        }
+
+        #counters p {
+            margin: 5px 0;
+            font-weight: bold;
+        }
+
+        #counters span {
+            color: #0056b3;
+        }
+    </style>
+</head>
+<body>
+
+    <h1>UMUT-X Kargo Yükleme Simülatörü</h1>
+
+    <div id="controls">
+        <div class="control-group">
+            <label for="tma">Toplam Malzeme Ağırlığı (kg)</label>
+            <input type="number" id="tma" value="18200" min="1000" step="100">
+        </div>
+        <div class="control-group">
+            <label for="kma">Kalan Malzeme Ağırlığı (kg)</label>
+            <input type="number" id="kma" value="4600" min="0" step="100">
+        </div>
+        <div class="control-group">
+            <label for="pa">Palet Ağırlığı (kg)</label>
+            <input type="number" id="pa" value="85" min="1" step="1">
+        </div>
+        <button id="run-btn">Simülasyonu Çalıştır</button>
+    </div>
+
+    <div id="sim-container">
+        <div id="counters">
+            <p>Yüklenen Toplam Ağırlık: <span id="loaded-weight-display">0</span> kg</p>
+            <p>Yüklenen Toplam Palet: <span id="pallets-display">0</span> adet</p>
+        </div>
+        <div id="sim-canvas"></div>
+    </div>
+
+    <script>
+        // JavaScript Kodları: Fizik Motoru ve Simülasyon Mantığı
+
+        // Matter.js modüllerini kısaltma
+        const { Engine, Render, Runner, World, Bodies, Events } = Matter;
+
+        // Global değişkenler
+        let engine, render, runner, world;
+        let tmaInput, kmaInput, paInput, runBtn;
+        let loadedWeightDisplay, palletsDisplay;
+        let isSimulating = false;
+        let palletDropInterval;
+
+        // Sayfa yüklendiğinde çalışacak ana fonksiyon
+        function init() {
+            // DOM elemanlarını seçme
+            tmaInput = document.getElementById('tma');
+            kmaInput = document.getElementById('kma');
+            paInput = document.getElementById('pa');
+            runBtn = document.getElementById('run-btn');
+            loadedWeightDisplay = document.getElementById('loaded-weight-display');
+            palletsDisplay = document.getElementById('pallets-display');
+
+            // Buton tıklama olayını dinleme
+            runBtn.addEventListener('click', runSimulation);
+
+            // Başlangıç değerlerini ekrana yazma
+            updateCounters();
+        }
+
+        // Simülasyonu başlatan fonksiyon
+        function runSimulation() {
+            if (isSimulating) {
+                cleanup(); // Çalışıyorsa temizleyip yeniden başlat
+            }
+            isSimulating = true;
+
+            // Giriş değerlerini alma
+            const tma = parseFloat(tmaInput.value);
+            const kma = parseFloat(kmaInput.value);
+            const pa = parseFloat(paInput.value);
+
+            // Hata kontrolü
+            if (kma > tma) {
+                alert("HATA: Kalan Malzeme Ağırlığı, Toplam Malzeme Ağırlığı'ndan büyük olamaz!");
+                cleanup();
+                return;
+            }
+
+            // Hesaplamalar
+            const loadedWeight = tma - kma;
+            const palletCount = Math.floor(loadedWeight / pa);
+
+            // Ekrana sayaçları güncelleme
+            loadedWeightDisplay.innerText = loadedWeight.toLocaleString('tr-TR');
+            palletsDisplay.innerText = palletCount.toLocaleString('tr-TR');
+
+            // Fizik motoru kurulumu
+            engine = Engine.create();
+            world = engine.world;
+
+            const container = document.getElementById('sim-container');
+            const canvasContainer = document.getElementById('sim-canvas');
+
+            // Render motoru kurulumu
+            render = Render.create({
+                element: canvasContainer,
+                engine: engine,
+                options: {
+                    width: container.clientWidth,
+                    height: container.clientHeight,
+                    wireframes: false,
+                    background: '#ffffff'
+                }
+            });
+
+            // Duvarlar ve Zemin
+            const wallOptions = { isStatic: true, render: { visible: false } };
+            const ground = Bodies.rectangle(render.options.width / 2, render.options.height + 25, render.options.width, 50, wallOptions);
+            const leftWall = Bodies.rectangle(-25, render.options.height / 2, 50, render.options.height, wallOptions);
+            const rightWall = Bodies.rectangle(render.options.width + 25, render.options.height / 2, 50, render.options.height, wallOptions);
+            World.add(world, [ground, leftWall, rightWall]);
+
+            // Palet bloklarının düşme mantığı
+            let currentPallets = 0;
+            let currentLoadedWeight = 0;
+
+            // Her 50ms'de bir palet düşürme
+            palletDropInterval = setInterval(() => {
+                if (currentPallets >= palletCount) {
+                    clearInterval(palletDropInterval); // Hedeflenen palet sayısına ulaşıldı
+                    return;
+                }
+
+                // Palet bloğu oluşturma (UMUT-X)
+                const palletSize = Math.max(10, 30 - Math.floor(palletCount / 20)); // Palet sayısına göre boyutu dinamik ayarlama
+                const pallet = Bodies.rectangle(
+                    Math.random() * (render.options.width - 100) + 50, // Rastgele yatay pozisyon
+                    -20, // Canvas üstünün hemen dışı
+                    palletSize, // Genişlik
+                    palletSize * 1.5, // Yükseklik
+                    {
+                        render: {
+                            fillStyle: '#007bff',
+                            strokeStyle: '#0056b3',
+                            lineWidth: 1
+                        },
+                        label: 'UMUT-X'
+                    }
+                );
+                World.add(world, pallet);
+
+                currentPallets++;
+                currentLoadedWeight = Math.min(loadedWeight, currentPallets * pa); // Sayaç için tahmini ağırlık
+
+                // Dinamik sayaçları güncelleme
+                loadedWeightDisplay.innerText = Math.round(currentLoadedWeight).toLocaleString('tr-TR');
+                palletsDisplay.innerText = currentPallets.toLocaleString('tr-TR');
+
+            }, 50); // Palet düşme hızı
+
+            // Motoru ve Render'ı çalıştırma
+            Render.run(render);
+            runner = Runner.create();
+            Runner.run(runner, engine);
+        }
+
+        // Sayaçları varsayılan değerlere döndüren fonksiyon
+        function updateCounters() {
+            loadedWeightDisplay.innerText = "0";
+            palletsDisplay.innerText = "0";
+        }
+
+        // Önceki simülasyon kalıntılarını temizleyen fonksiyon
+        function cleanup() {
+            if (palletDropInterval) clearInterval(palletDropInterval); // Düşme döngüsünü durdur
+            if (render) Render.stop(render);
+            if (runner) Runner.stop(runner);
+            if (world) World.clear(world);
+            if (engine) Engine.clear(engine);
+
+            const canvasContainer = document.getElementById('sim-canvas');
+            if (canvasContainer) {
+                while (canvasContainer.firstChild) {
+                    canvasContainer.removeChild(canvasContainer.firstChild);
+                }
+            }
+            isSimulating = false;
+        }
+
+        // Sayfa yüklendiğinde başlatma fonksiyonunu çağır
+        window.onload = init;
+
+    </script>
+</body>
+</html>
